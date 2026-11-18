@@ -1,0 +1,137 @@
+#pragma once
+
+#include <QHash>
+#include <QList>
+#include <QObject>
+#include <QPointer>
+#include <QThread>
+#include <QVariantList>
+#include <QtQml/qqmlregistration.h>
+#include <atomic>
+
+struct TempReading {
+    QString group;
+    QString label;
+    int c = 0;
+    double crit = 0;
+
+    bool operator==(const TempReading &o) const
+    {
+        return group == o.group && label == o.label && c == o.c
+            && ((qIsNaN(crit) && qIsNaN(o.crit)) || crit == o.crit);
+    }
+};
+
+struct Snapshot {
+    double cpu = 0;
+    bool haveCores = false;
+    QList<double> cores;
+    double ram = 0, swap = 0;
+    double ramUsedKiB = 0, ramTotalKiB = 0, swapUsedKiB = 0, swapTotalKiB = 0;
+    QString load;
+    double uptime = 0;
+    bool haveSensors = false;
+    bool haveTemps = false;
+    double cpuTemp = qQNaN();
+    double gpuTemp = qQNaN();
+    QList<TempReading> temps;
+};
+Q_DECLARE_METATYPE(Snapshot)
+
+// Reads /proc and the hwmon sensors on a thread of its own and hands the GUI thread one finished snapshot per sample;
+// a property only changes (and only wakes its bindings) when its value did.
+class SamplerWorker : public QObject {
+    Q_OBJECT
+public:
+    explicit SamplerWorker(std::atomic<bool> *watching) : m_watching(watching) {}
+
+public slots:
+    void sample(bool sensorsToo);
+
+signals:
+    void done(const Snapshot &snapshot);
+
+private:
+    struct Prev {
+        double idle = 0, total = 0;
+    };
+    QHash<QByteArray, Prev> m_prev;
+    bool m_haveCores = false;
+    std::atomic<bool> *m_watching;
+};
+
+class SystemSampler : public QObject {
+    Q_OBJECT
+    QML_ELEMENT
+
+    Q_PROPERTY(double cpu READ cpu NOTIFY cpuChanged)
+    Q_PROPERTY(QList<double> cores READ cores NOTIFY coresChanged)
+    Q_PROPERTY(double ram READ ram NOTIFY ramChanged)
+    Q_PROPERTY(double swap READ swap NOTIFY swapChanged)
+    Q_PROPERTY(double ramUsedKiB READ ramUsedKiB NOTIFY ramUsedKiBChanged)
+    Q_PROPERTY(double ramTotalKiB READ ramTotalKiB NOTIFY ramTotalKiBChanged)
+    Q_PROPERTY(double swapUsedKiB READ swapUsedKiB NOTIFY swapUsedKiBChanged)
+    Q_PROPERTY(double swapTotalKiB READ swapTotalKiB NOTIFY swapTotalKiBChanged)
+    Q_PROPERTY(QString load READ load NOTIFY loadChanged)
+    Q_PROPERTY(double uptime READ uptime NOTIFY uptimeChanged)
+    Q_PROPERTY(double cpuTemp READ cpuTemp NOTIFY cpuTempChanged)
+    Q_PROPERTY(double gpuTemp READ gpuTemp NOTIFY gpuTempChanged)
+    Q_PROPERTY(QVariantList temps READ temps NOTIFY tempsChanged)
+    // The dashboard is open: per-core loads and the sensor list are only kept while it is.
+    Q_PROPERTY(bool watching READ watching WRITE setWatching NOTIFY watchingChanged)
+
+public:
+    explicit SystemSampler(QObject *parent = nullptr);
+    ~SystemSampler() override;
+
+    double cpu() const { return m_s.cpu; }
+    QList<double> cores() const { return m_s.cores; }
+    double ram() const { return m_s.ram; }
+    double swap() const { return m_s.swap; }
+    double ramUsedKiB() const { return m_s.ramUsedKiB; }
+    double ramTotalKiB() const { return m_s.ramTotalKiB; }
+    double swapUsedKiB() const { return m_s.swapUsedKiB; }
+    double swapTotalKiB() const { return m_s.swapTotalKiB; }
+    QString load() const { return m_s.load; }
+    double uptime() const { return m_s.uptime; }
+    double cpuTemp() const { return m_s.cpuTemp; }
+    double gpuTemp() const { return m_s.gpuTemp; }
+    QVariantList temps() const { return m_temps; }
+    bool watching() const { return m_watching; }
+    void setWatching(bool watching);
+
+    // One sample, on the clock's tick. The sensors are read every second one (and at once when the dashboard opens).
+    Q_INVOKABLE void tick();
+
+signals:
+    void cpuChanged();
+    void coresChanged();
+    void ramChanged();
+    void swapChanged();
+    void ramUsedKiBChanged();
+    void ramTotalKiBChanged();
+    void swapUsedKiBChanged();
+    void swapTotalKiBChanged();
+    void loadChanged();
+    void uptimeChanged();
+    void cpuTempChanged();
+    void gpuTempChanged();
+    void tempsChanged();
+    void watchingChanged();
+    // One snapshot has been taken in, whether or not anything in it differed (the history follows this).
+    void sampled();
+
+private:
+    void apply(const Snapshot &snapshot);
+
+    QThread m_thread;
+    SamplerWorker *m_worker;
+    Snapshot m_s;
+    QVariantList m_temps;
+    QList<TempReading> m_tempList;
+    std::atomic<bool> m_watchingFlag{false};
+    bool m_watching = false;
+    bool m_busy = false;
+    bool m_sensorsDue = true;
+    int m_count = 0;
+};
