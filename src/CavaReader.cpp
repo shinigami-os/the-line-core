@@ -13,7 +13,7 @@ QByteArray config(int count)
 {
     return "[general]\nbars = " + QByteArray::number(count) + "\nframerate = 60\nautosens = 1\nsleep_timer = 1\n"
            "lower_cutoff_freq = 40\nhigher_cutoff_freq = 12000\n"
-           "[output]\nmethod = raw\nraw_target = /dev/stdout\ndata_format = ascii\nascii_max_range = 1000\n"
+           "[output]\nchannels = mono\nmono_option = average\nmethod = raw\nraw_target = /dev/stdout\ndata_format = ascii\nascii_max_range = 1000\n"
            "bar_delimiter = 59\nframe_delimiter = 10\n"
            "[smoothing]\nnoise_reduction = 0.7\nmonstercat = 1\n";
 }
