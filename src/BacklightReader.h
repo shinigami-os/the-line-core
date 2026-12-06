@@ -24,6 +24,7 @@ private:
     QTimer m_timer;
     QString m_path;
     double m_max = 0;
+    double m_last = -1;   // the level last reported: what is read again and found the same wakes nobody
 };
 
 // The backlight's level, read straight from /sys/class/backlight once a second (no brightnessctl process) and only

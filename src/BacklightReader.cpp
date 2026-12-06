@@ -28,6 +28,7 @@ void BacklightWorker::discover()
 void BacklightWorker::setActive(bool active)
 {
     if (active && !m_path.isEmpty()) {
+        m_last = -1;   // what was set while it wasn't looked at is told once
         poll();
         m_timer.start();
     } else {
@@ -42,8 +43,11 @@ void BacklightWorker::poll()
         return;
     bool ok = false;
     const double v = f.readAll().trimmed().toDouble(&ok) / m_max;
-    if (ok && std::isfinite(v))
+    // a change is reported, the same level again is not: the GUI thread used to be woken once a second for nothing
+    if (ok && std::isfinite(v) && v != m_last) {
+        m_last = v;
         emit level(v);
+    }
 }
 
 BacklightReader::BacklightReader(QObject *parent) : QObject(parent), m_worker(new BacklightWorker)
