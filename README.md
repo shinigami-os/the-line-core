@@ -15,7 +15,8 @@ nothing that draws needs to know it is there.
 
     cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
     cmake --build build
-    sudo cmake --install build --prefix /usr     # lands in /usr/lib/qt6/qml/TheLine/Core
+    sudo cmake --install build --prefix /usr     # lands where Qt looks for QML modules: /usr/lib/qt6/qml/TheLine/Core
+                                                 # (Kira, Arch), /usr/lib/x86_64-linux-gnu/qt6/qml/TheLine/Core (Debian, Ubuntu)
 
 Needs Qt 6.5 or later (`qt6-qtdeclarative-dev`). Used with `import TheLine.Core`.
 

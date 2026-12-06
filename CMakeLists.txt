@@ -22,7 +22,13 @@ target_include_directories(thelinecore PRIVATE src)
 target_link_libraries(thelinecore PRIVATE Qt6::Core Qt6::Qml)
 target_compile_options(thelinecore PRIVATE -Wall -Wextra)
 
-set(QML_DIR ${CMAKE_INSTALL_LIBDIR}/qt6/qml/TheLine/Core)
+# Where Qt looks for QML modules, as Qt itself says it (relative to the install prefix: lib/qt6/qml on Kira and Arch,
+# lib/x86_64-linux-gnu/qt6/qml on Debian and Ubuntu). GNUInstallDirs' LIBDIR only gives the Debian one when the prefix is
+# /usr at configure time, so `cmake --install --prefix /usr` landed in a folder Qt never reads there.
+set(QML_DIR ${QT6_INSTALL_QML}/TheLine/Core)
+# A plugin is loaded into a process that already has Qt: no run path of its own is needed (the one it got pointed at
+# $ORIGIN/../lib64, which is nothing).
+set_target_properties(thelinecore PROPERTIES INSTALL_RPATH "")
 install(TARGETS thelinecore LIBRARY DESTINATION ${QML_DIR})
 install(FILES ${CMAKE_BINARY_DIR}/TheLine/Core/qmldir
               ${CMAKE_BINARY_DIR}/TheLine/Core/thelinecore.qmltypes
