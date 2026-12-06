@@ -28,3 +28,12 @@ change nothing until `publish()` (so they land in the same frame as the clock's 
 Sensors are found once and read through open file descriptors: at rest only the CPU's and GPU's inputs (about 0.2 ms a
 sample on a 16-thread laptop, 9 ms before), all of them while the dashboard shows the list.
 
+## Tests
+
+    cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DTHELINECORE_TESTS=ON
+    cmake --build build && ctest --test-dir build --output-on-failure
+
+`SystemSampler` has a `root` property, a folder that stands for `/`: the tests build a `/proc` and a `/sys/class/hwmon` in a
+temporary folder and check the load from two samples, guest time, memory, uptime, the sensors at rest and in the list,
+a sensor that went away, duplicate names, and that a prepared sample waits for `publish()`.
+

@@ -112,7 +112,7 @@ CavaReader::CavaReader(QObject *parent) : QObject(parent), m_worker(new CavaWork
 
 CavaReader::~CavaReader()
 {
-    QMetaObject::invokeMethod(m_worker, "stop", Qt::BlockingQueuedConnection);
+    QMetaObject::invokeMethod(m_worker, [w = m_worker] { w->stop(); }, Qt::BlockingQueuedConnection);
     m_thread.quit();
     m_thread.wait();
 }
@@ -120,7 +120,7 @@ CavaReader::~CavaReader()
 void CavaReader::startNow()
 {
     if (m_running && !m_confFile.isEmpty())
-        QMetaObject::invokeMethod(m_worker, "start", Qt::QueuedConnection, Q_ARG(QString, m_confFile), Q_ARG(int, m_count));
+        QMetaObject::invokeMethod(m_worker, [w = m_worker, conf = m_confFile, n = m_count] { w->start(conf, n); }, Qt::QueuedConnection);
 }
 
 void CavaReader::setRunning(bool running)
@@ -131,7 +131,7 @@ void CavaReader::setRunning(bool running)
     if (running) {
         startNow();
     } else {
-        QMetaObject::invokeMethod(m_worker, "stop", Qt::QueuedConnection);
+        QMetaObject::invokeMethod(m_worker, [w = m_worker] { w->stop(); }, Qt::QueuedConnection);
         if (!m_bars.isEmpty()) {
             m_bars.clear();
             emit barsChanged();

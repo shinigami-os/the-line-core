@@ -34,9 +34,9 @@ class BacklightReader : public QObject {
     Q_OBJECT
     QML_ELEMENT
 
-    Q_PROPERTY(double value READ value NOTIFY valueChanged)   // 0..1
-    Q_PROPERTY(bool available READ available NOTIFY availableChanged)
-    Q_PROPERTY(bool active READ active WRITE setActive NOTIFY activeChanged)
+    Q_PROPERTY(double value READ value NOTIFY valueChanged FINAL)   // 0..1
+    Q_PROPERTY(bool available READ available NOTIFY availableChanged FINAL)
+    Q_PROPERTY(bool active READ active WRITE setActive NOTIFY activeChanged FINAL)
 
 public:
     explicit BacklightReader(QObject *parent = nullptr);

@@ -35,11 +35,11 @@ class CavaReader : public QObject {
     Q_OBJECT
     QML_ELEMENT
 
-    Q_PROPERTY(QList<double> bars READ bars NOTIFY barsChanged)
-    Q_PROPERTY(bool running READ running WRITE setRunning NOTIFY runningChanged)
-    Q_PROPERTY(int count READ count WRITE setCount NOTIFY countChanged)
+    Q_PROPERTY(QList<double> bars READ bars NOTIFY barsChanged FINAL)
+    Q_PROPERTY(bool running READ running WRITE setRunning NOTIFY runningChanged FINAL)
+    Q_PROPERTY(int count READ count WRITE setCount NOTIFY countChanged FINAL)
     // Where cava's config is written (its directory is made).
-    Q_PROPERTY(QString confFile READ confFile WRITE setConfFile NOTIFY confFileChanged)
+    Q_PROPERTY(QString confFile READ confFile WRITE setConfFile NOTIFY confFileChanged FINAL)
 
 public:
     explicit CavaReader(QObject *parent = nullptr);

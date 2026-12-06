@@ -33,3 +33,15 @@ install(TARGETS thelinecore LIBRARY DESTINATION ${QML_DIR})
 install(FILES ${CMAKE_BINARY_DIR}/TheLine/Core/qmldir
               ${CMAKE_BINARY_DIR}/TheLine/Core/thelinecore.qmltypes
         DESTINATION ${QML_DIR})
+
+# Tests: SystemSampler against fixture /proc and hwmon trees (ctest, or build/tst_sampler)
+option(THELINECORE_TESTS "Build the tests" OFF)
+if(THELINECORE_TESTS)
+    find_package(Qt6 6.5 REQUIRED COMPONENTS Test)
+    enable_testing()
+    qt_add_executable(tst_sampler tests/tst_sampler.cpp src/SystemSampler.cpp src/SystemSampler.h)
+    target_include_directories(tst_sampler PRIVATE src)
+    target_link_libraries(tst_sampler PRIVATE Qt6::Core Qt6::Qml Qt6::Test)
+    add_test(NAME sampler COMMAND tst_sampler)
+endif()
+

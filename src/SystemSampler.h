@@ -47,7 +47,8 @@ public:
     ~SamplerWorker() override;
 
 public slots:
-    void sample(bool sensorsToo);
+    // `root`: a folder standing for / ("" = the real one); /proc and /sys are read under it
+    void sample(bool sensorsToo, const QString &root);
 
 signals:
     void done(const Snapshot &snapshot);
@@ -65,9 +66,9 @@ private:
         int fd = -1;
     };
 
-    void discover();
+    void discover(const QString &root);
     bool readMilli(Sensor &sensor, double &celsius);
-    void readSensors(Snapshot &out, bool wantList);
+    void readSensors(Snapshot &out, bool wantList, const QString &root);
     void closeSensors();
 
     struct Prev {
@@ -79,6 +80,7 @@ private:
     QList<Sensor> m_sensors;
     int m_cpuSensor = -1;
     bool m_mapped = false;
+    QString m_mappedRoot;
     bool m_listFresh = false;   // the topology was looked at for the dashboard's list
 };
 
@@ -86,21 +88,23 @@ class SystemSampler : public QObject {
     Q_OBJECT
     QML_ELEMENT
 
-    Q_PROPERTY(double cpu READ cpu NOTIFY cpuChanged)
-    Q_PROPERTY(QList<double> cores READ cores NOTIFY coresChanged)
-    Q_PROPERTY(double ram READ ram NOTIFY ramChanged)
-    Q_PROPERTY(double swap READ swap NOTIFY swapChanged)
-    Q_PROPERTY(double ramUsedKiB READ ramUsedKiB NOTIFY ramUsedKiBChanged)
-    Q_PROPERTY(double ramTotalKiB READ ramTotalKiB NOTIFY ramTotalKiBChanged)
-    Q_PROPERTY(double swapUsedKiB READ swapUsedKiB NOTIFY swapUsedKiBChanged)
-    Q_PROPERTY(double swapTotalKiB READ swapTotalKiB NOTIFY swapTotalKiBChanged)
-    Q_PROPERTY(QString load READ load NOTIFY loadChanged)
-    Q_PROPERTY(double uptime READ uptime NOTIFY uptimeChanged)
-    Q_PROPERTY(double cpuTemp READ cpuTemp NOTIFY cpuTempChanged)
-    Q_PROPERTY(double gpuTemp READ gpuTemp NOTIFY gpuTempChanged)
-    Q_PROPERTY(QVariantList temps READ temps NOTIFY tempsChanged)
+    Q_PROPERTY(double cpu READ cpu NOTIFY cpuChanged FINAL)
+    Q_PROPERTY(QList<double> cores READ cores NOTIFY coresChanged FINAL)
+    Q_PROPERTY(double ram READ ram NOTIFY ramChanged FINAL)
+    Q_PROPERTY(double swap READ swap NOTIFY swapChanged FINAL)
+    Q_PROPERTY(double ramUsedKiB READ ramUsedKiB NOTIFY ramUsedKiBChanged FINAL)
+    Q_PROPERTY(double ramTotalKiB READ ramTotalKiB NOTIFY ramTotalKiBChanged FINAL)
+    Q_PROPERTY(double swapUsedKiB READ swapUsedKiB NOTIFY swapUsedKiBChanged FINAL)
+    Q_PROPERTY(double swapTotalKiB READ swapTotalKiB NOTIFY swapTotalKiBChanged FINAL)
+    Q_PROPERTY(QString load READ load NOTIFY loadChanged FINAL)
+    Q_PROPERTY(double uptime READ uptime NOTIFY uptimeChanged FINAL)
+    Q_PROPERTY(double cpuTemp READ cpuTemp NOTIFY cpuTempChanged FINAL)
+    Q_PROPERTY(double gpuTemp READ gpuTemp NOTIFY gpuTempChanged FINAL)
+    Q_PROPERTY(QVariantList temps READ temps NOTIFY tempsChanged FINAL)
     // The dashboard is open: per-core loads and the sensor list are only kept while it is.
-    Q_PROPERTY(bool watching READ watching WRITE setWatching NOTIFY watchingChanged)
+    Q_PROPERTY(bool watching READ watching WRITE setWatching NOTIFY watchingChanged FINAL)
+    // A folder that stands for / (the tests' fixture trees): /proc and /sys are read under it. "" is the real machine.
+    Q_PROPERTY(QString root READ root WRITE setRoot FINAL)
 
 public:
     explicit SystemSampler(QObject *parent = nullptr);
@@ -121,6 +125,8 @@ public:
     QVariantList temps() const { return m_temps; }
     bool watching() const { return m_watching; }
     void setWatching(bool watching);
+    QString root() const { return m_root; }
+    void setRoot(const QString &root) { m_root = root; }
 
     // One sample, on the clock's tick. The sensors are read every second one (and at once when the dashboard opens). The
     // figures are taken in as soon as the sample is done.
@@ -161,6 +167,7 @@ private:
     QList<TempReading> m_tempList;
     std::atomic<bool> m_watchingFlag{false};
     bool m_watching = false;
+    QString m_root;
     bool m_busy = false;
     bool m_hold = false;          // the sample on its way is kept back until publish()
     bool m_havePending = false;

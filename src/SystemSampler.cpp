@@ -81,7 +81,7 @@ void SamplerWorker::closeSensors()
 }
 
 // Every hwmon temperature input there is, with what is needed to show it, looked at once.
-void SamplerWorker::discover()
+void SamplerWorker::discover(const QString &root)
 {
     static const QRegularExpression coreTemp(QStringLiteral("^T(ctl|die)$"));
     static const QRegularExpression gpuLabel(QStringLiteral("edge|junction"));
@@ -89,7 +89,7 @@ void SamplerWorker::discover()
     closeSensors();
     int cpuRank = 9;
     bool haveGpu = false;
-    const QDir hwmon("/sys/class/hwmon");
+    const QDir hwmon(root + "/sys/class/hwmon");
     for (const QString &h : hwmon.entryList({"hwmon*"}, QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
         const QString base = hwmon.filePath(h);
         const QString chip = firstLine(base + "/name");
@@ -129,7 +129,18 @@ void SamplerWorker::discover()
             m_sensors.append(sensor);
         }
     }
+    // two sensors of one group with the same name (a second package, an unlabelled drive pair) are told apart by a number
+    QHash<QString, int> total;
+    for (const Sensor &sensor : std::as_const(m_sensors))
+        ++total[sensor.group + "\n" + sensor.name];
+    QHash<QString, int> seen;
+    for (Sensor &sensor : m_sensors) {
+        const QString key = sensor.group + "\n" + sensor.name;
+        if (total[key] > 1)
+            sensor.name += " " + QString::number(++seen[key]);
+    }
     m_mapped = true;
+    m_mappedRoot = root;
 }
 
 // One pread of an input kept open (opened here the first time); false when it can't be read or reads nothing.
@@ -155,11 +166,11 @@ bool SamplerWorker::readMilli(Sensor &sensor, double &celsius)
     return true;
 }
 
-void SamplerWorker::readSensors(Snapshot &out, bool wantList)
+void SamplerWorker::readSensors(Snapshot &out, bool wantList, const QString &root)
 {
     // Looked at again whenever the list is wanted (the dashboard opens): a drive or a USB device may have come or gone.
-    if (!m_mapped || (wantList && !m_listFresh))
-        discover();
+    if (!m_mapped || m_mappedRoot != root || (wantList && !m_listFresh))
+        discover(root);
     m_listFresh = wantList;
 
     double gpuMax = qQNaN();
@@ -189,7 +200,7 @@ void SamplerWorker::readSensors(Snapshot &out, bool wantList)
         // a sensor that went away (the topology changed): look again once
         if (!failed || attempt == 1 || wantList)
             break;
-        discover();
+        discover(root);
     }
     out.gpuTemp = gpuMax;
 
@@ -207,14 +218,14 @@ void SamplerWorker::readSensors(Snapshot &out, bool wantList)
     }
 }
 
-void SamplerWorker::sample(bool sensorsToo)
+void SamplerWorker::sample(bool sensorsToo, const QString &root)
 {
     Snapshot s;
     const bool watching = m_watching->load();
 
     // /proc/stat: every line "cpu" or "cpuN", then user nice system idle iowait ...
     QList<double> cores;
-    for (const QByteArray &line : slurp("/proc/stat").split('\n')) {
+    for (const QByteArray &line : slurp(root + "/proc/stat").split('\n')) {
         if (!line.startsWith("cpu"))
             continue;
         const QList<QByteArray> f = line.simplified().split(' ');
@@ -240,7 +251,7 @@ void SamplerWorker::sample(bool sensorsToo)
     }
 
     QHash<QByteArray, double> mem;
-    for (const QByteArray &line : slurp("/proc/meminfo").split('\n')) {
+    for (const QByteArray &line : slurp(root + "/proc/meminfo").split('\n')) {
         const int colon = line.indexOf(':');
         if (colon > 0)
             mem.insert(line.left(colon), line.mid(colon + 1).trimmed().split(' ').value(0).toDouble());
@@ -252,15 +263,15 @@ void SamplerWorker::sample(bool sensorsToo)
     s.ram = s.ramTotalKiB > 0 ? s.ramUsedKiB / s.ramTotalKiB : 0;
     s.swap = s.swapTotalKiB > 0 ? s.swapUsedKiB / s.swapTotalKiB : 0;
 
-    const QList<QByteArray> loads = slurp("/proc/loadavg").simplified().split(' ');
+    const QList<QByteArray> loads = slurp(root + "/proc/loadavg").simplified().split(' ');
     s.load = QString::fromLatin1(loads.mid(0, 3).join(' '));
     // whole minutes: nothing shows the seconds, and a value that changes every second rebuilds the labels
-    s.uptime = std::floor(slurp("/proc/uptime").split(' ').value(0).toDouble() / 60) * 60;
+    s.uptime = std::floor(slurp(root + "/proc/uptime").split(' ').value(0).toDouble() / 60) * 60;
 
     if (sensorsToo) {
         s.haveSensors = true;
         s.haveTemps = watching;
-        readSensors(s, watching);
+        readSensors(s, watching, root);
     }
     emit done(s);
 }
@@ -299,7 +310,7 @@ void SystemSampler::request(bool hold)
     m_hold = hold;
     const bool sensors = m_sensorsDue || (m_count++ % 2 == 0);
     m_sensorsDue = false;
-    QMetaObject::invokeMethod(m_worker, "sample", Qt::QueuedConnection, Q_ARG(bool, sensors));
+    QMetaObject::invokeMethod(m_worker, [w = m_worker, sensors, root = m_root] { w->sample(sensors, root); }, Qt::QueuedConnection);
 }
 
 // A sample is in: taken in at once, or kept until publish().

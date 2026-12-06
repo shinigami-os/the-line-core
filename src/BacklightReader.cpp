@@ -59,7 +59,7 @@ BacklightReader::BacklightReader(QObject *parent) : QObject(parent), m_worker(ne
         m_available = true;
         emit availableChanged();
         emit valueChanged();
-        QMetaObject::invokeMethod(m_worker, "setActive", Qt::QueuedConnection, Q_ARG(bool, m_active));
+        QMetaObject::invokeMethod(m_worker, [w = m_worker, on = m_active] { w->setActive(on); }, Qt::QueuedConnection);
     });
     connect(m_worker, &BacklightWorker::level, this, [this](double value) {
         // below a step of the slider: the hardware rounding, not a change
@@ -70,7 +70,7 @@ BacklightReader::BacklightReader(QObject *parent) : QObject(parent), m_worker(ne
     });
     m_thread.setObjectName("thelinecore-backlight");
     m_thread.start();
-    QMetaObject::invokeMethod(m_worker, "discover", Qt::QueuedConnection);
+    QMetaObject::invokeMethod(m_worker, [w = m_worker] { w->discover(); }, Qt::QueuedConnection);
 }
 
 BacklightReader::~BacklightReader()
@@ -85,6 +85,6 @@ void BacklightReader::setActive(bool active)
         return;
     m_active = active;
     if (m_available)
-        QMetaObject::invokeMethod(m_worker, "setActive", Qt::QueuedConnection, Q_ARG(bool, active));
+        QMetaObject::invokeMethod(m_worker, [w = m_worker, on = active] { w->setActive(on); }, Qt::QueuedConnection);
     emit activeChanged();
 }
