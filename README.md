@@ -18,3 +18,12 @@ nothing that draws needs to know it is there.
     sudo cmake --install build --prefix /usr     # lands in /usr/lib/qt6/qml/TheLine/Core
 
 Needs Qt 6.5 or later (`qt6-qtdeclarative-dev`). Used with `import TheLine.Core`.
+
+## Versions
+
+`TheLine.Core` 1.1 adds `SystemSampler.prepare()` and `publish()`: a sample taken a moment before it is wanted, whose figures
+change nothing until `publish()` (so they land in the same frame as the clock's new second). A shell that needs it imports
+`TheLine.Core 1.1`; an older plugin then fails at once with `module "TheLine.Core" version 1.1 is not installed`.
+Sensors are found once and read through open file descriptors: at rest only the CPU's and GPU's inputs (about 0.2 ms a
+sample on a 16-thread laptop, 9 ms before), all of them while the dashboard shows the list.
+
