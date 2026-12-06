@@ -79,7 +79,7 @@ void CavaWorker::readLines()
     if (end < 0)
         return;
     // several frames may have piled up: only the newest is drawn
-    const int start = m_buffer.lastIndexOf('\n', end - 1) + 1;
+    const int start = end > 0 ? m_buffer.lastIndexOf('\n', end - 1) + 1 : 0;
     const QByteArray line = m_buffer.mid(start, end - start);
     m_buffer.remove(0, end + 1);
     if (line == m_last)
@@ -142,6 +142,8 @@ void CavaReader::setRunning(bool running)
 
 void CavaReader::setCount(int count)
 {
+    // (a negative count used to abort the whole shell: std::bad_alloc in the worker)
+    count = std::clamp(count, 1, 512);
     if (m_count == count)
         return;
     m_count = count;
