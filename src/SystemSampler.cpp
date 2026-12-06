@@ -5,6 +5,8 @@
 #include <QRegularExpression>
 #include <algorithm>
 #include <cmath>
+#include <fcntl.h>
+#include <unistd.h>
 
 namespace {
 
@@ -60,13 +62,33 @@ QString nameOf(const QString &chip, QString label)
     return chip.startsWith("iwlwifi") ? QStringLiteral("Card") : chip;
 }
 
-// Every hwmon temperature, read straight from sysfs: no process, no shell.
-void readSensors(Snapshot &out, bool wantList)
+} // namespace
+
+SamplerWorker::~SamplerWorker()
+{
+    closeSensors();
+}
+
+void SamplerWorker::closeSensors()
+{
+    for (Sensor &sensor : m_sensors) {
+        if (sensor.fd >= 0)
+            ::close(sensor.fd);
+    }
+    m_sensors.clear();
+    m_cpuSensor = -1;
+    m_mapped = false;
+}
+
+// Every hwmon temperature input there is, with what is needed to show it, looked at once.
+void SamplerWorker::discover()
 {
     static const QRegularExpression coreTemp(QStringLiteral("^T(ctl|die)$"));
     static const QRegularExpression gpuLabel(QStringLiteral("edge|junction"));
 
+    closeSensors();
     int cpuRank = 9;
+    bool haveGpu = false;
     const QDir hwmon("/sys/class/hwmon");
     for (const QString &h : hwmon.entryList({"hwmon*"}, QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
         const QString base = hwmon.filePath(h);
@@ -77,29 +99,100 @@ void readSensors(Snapshot &out, bool wantList)
         const QDir dir(base);
         for (const QString &file : dir.entryList({"temp*_input"}, QDir::Files, QDir::Name)) {
             const QString stem = base + "/" + file.chopped(6);
-            bool ok = false;
-            const double c = firstLine(base + "/" + file).toDouble(&ok) / 1000.0;
-            if (!ok || !std::isfinite(c) || c <= 0)
+            Sensor sensor;
+            sensor.input = base + "/" + file;
+            double c = 0;
+            // an input that reads nothing (an embedded controller's unused slots) is not a sensor
+            if (!readMilli(sensor, c)) {
+                if (sensor.fd >= 0)
+                    ::close(sensor.fd);
                 continue;
+            }
             const QString label = firstLine(stem + "_label");
-            const int rounded = int(std::lround(c));
-
-            if (wantList) {
-                bool critOk = false;
-                const double crit = firstLine(stem + "_crit").toDouble(&critOk) / 1000.0;
-                out.temps.append({group, nameOf(chip, label), rounded, critOk && crit != 0 ? crit : qQNaN()});
-            }
+            sensor.group = group;
+            sensor.name = nameOf(chip, label);
+            bool critOk = false;
+            const double crit = firstLine(stem + "_crit").toDouble(&critOk) / 1000.0;
+            sensor.crit = critOk && crit != 0 ? crit : qQNaN();
             // the CPU's one figure: the package (Intel), Tctl / Tdie (AMD), else the first CPU sensor, else the board
-            const int rank = label.startsWith("Package") || coreTemp.match(label).hasMatch() ? 0
+            sensor.cpuRank = label.startsWith("Package") || coreTemp.match(label).hasMatch() ? 0
                 : group == "CPU" ? 1 : chip == "acpitz" ? 2 : 9;
-            if (rank < cpuRank) {
-                cpuRank = rank;
-                out.cpuTemp = rounded;
+            // the GPU's: the first one, and every edge or junction one (the highest of them is shown)
+            if (group == "GPU" && (!haveGpu || gpuLabel.match(label).hasMatch())) {
+                sensor.gpu = true;
+                haveGpu = true;
             }
-            if (group == "GPU" && (std::isnan(out.gpuTemp) || gpuLabel.match(label).hasMatch()))
-                out.gpuTemp = std::max(std::isnan(out.gpuTemp) ? 0.0 : out.gpuTemp, double(rounded));
+            if (sensor.cpuRank < cpuRank) {
+                cpuRank = sensor.cpuRank;
+                m_cpuSensor = m_sensors.size();
+            }
+            m_sensors.append(sensor);
         }
     }
+    m_mapped = true;
+}
+
+// One pread of an input kept open (opened here the first time); false when it can't be read or reads nothing.
+bool SamplerWorker::readMilli(Sensor &sensor, double &celsius)
+{
+    if (sensor.fd < 0)
+        sensor.fd = ::open(sensor.input.toLocal8Bit().constData(), O_RDONLY | O_CLOEXEC);
+    if (sensor.fd < 0)
+        return false;
+    char buf[32];
+    const ssize_t n = ::pread(sensor.fd, buf, sizeof(buf) - 1, 0);
+    if (n <= 0) {
+        ::close(sensor.fd);
+        sensor.fd = -1;
+        return false;
+    }
+    buf[n] = '\0';
+    char *end = nullptr;
+    const double milli = std::strtod(buf, &end);
+    if (end == buf || !std::isfinite(milli) || milli <= 0)
+        return false;
+    celsius = milli / 1000.0;
+    return true;
+}
+
+void SamplerWorker::readSensors(Snapshot &out, bool wantList)
+{
+    // Looked at again whenever the list is wanted (the dashboard opens): a drive or a USB device may have come or gone.
+    if (!m_mapped || (wantList && !m_listFresh))
+        discover();
+    m_listFresh = wantList;
+
+    double gpuMax = qQNaN();
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        bool failed = false;
+        gpuMax = qQNaN();
+        out.cpuTemp = qQNaN();
+        out.temps.clear();
+        for (int i = 0; i < m_sensors.size(); ++i) {
+            Sensor &sensor = m_sensors[i];
+            // at rest only the two that are shown
+            if (!wantList && i != m_cpuSensor && !sensor.gpu)
+                continue;
+            double c = 0;
+            if (!readMilli(sensor, c)) {
+                failed = true;
+                continue;
+            }
+            const int rounded = int(std::lround(c));
+            if (wantList)
+                out.temps.append({sensor.group, sensor.name, rounded, sensor.crit});
+            if (i == m_cpuSensor)
+                out.cpuTemp = rounded;
+            if (sensor.gpu)
+                gpuMax = std::isnan(gpuMax) ? double(rounded) : std::max(gpuMax, double(rounded));
+        }
+        // a sensor that went away (the topology changed): look again once
+        if (!failed || attempt == 1 || wantList)
+            break;
+        discover();
+    }
+    out.gpuTemp = gpuMax;
+
     if (wantList) {
         std::stable_sort(out.temps.begin(), out.temps.end(), [](const TempReading &a, const TempReading &b) {
             if (groupOrder(a.group) != groupOrder(b.group))
@@ -114,8 +207,6 @@ void readSensors(Snapshot &out, bool wantList)
     }
 }
 
-} // namespace
-
 void SamplerWorker::sample(bool sensorsToo)
 {
     Snapshot s;
@@ -129,8 +220,9 @@ void SamplerWorker::sample(bool sensorsToo)
         const QList<QByteArray> f = line.simplified().split(' ');
         if (f.size() < 6)
             continue;
+        // user nice system idle iowait irq softirq steal: guest and guest_nice are already inside user and nice
         double total = 0;
-        for (int i = 1; i < f.size(); ++i)
+        for (int i = 1; i < f.size() && i <= 8; ++i)
             total += f[i].toDouble();
         const double idle = f[4].toDouble() + f[5].toDouble();
         Prev &p = m_prev[f[0]];
@@ -177,7 +269,7 @@ SystemSampler::SystemSampler(QObject *parent) : QObject(parent), m_worker(new Sa
 {
     qRegisterMetaType<Snapshot>();
     m_worker->moveToThread(&m_thread);
-    connect(m_worker, &SamplerWorker::done, this, &SystemSampler::apply, Qt::QueuedConnection);
+    connect(m_worker, &SamplerWorker::done, this, &SystemSampler::received, Qt::QueuedConnection);
     connect(&m_thread, &QThread::finished, m_worker, &QObject::deleteLater);
     m_thread.setObjectName("thelinecore-sampler");
     m_thread.start();
@@ -191,12 +283,56 @@ SystemSampler::~SystemSampler()
 
 void SystemSampler::tick()
 {
+    request(false);
+}
+
+void SystemSampler::prepare()
+{
+    request(true);
+}
+
+void SystemSampler::request(bool hold)
+{
     if (m_busy)
         return;
     m_busy = true;
+    m_hold = hold;
     const bool sensors = m_sensorsDue || (m_count++ % 2 == 0);
     m_sensorsDue = false;
     QMetaObject::invokeMethod(m_worker, "sample", Qt::QueuedConnection, Q_ARG(bool, sensors));
+}
+
+// A sample is in: taken in at once, or kept until publish().
+void SystemSampler::received(const Snapshot &snapshot)
+{
+    m_busy = false;
+    if (!m_hold) {
+        apply(snapshot);
+        return;
+    }
+    // a sample kept back and not yet published is replaced by the newer one, but its sensor round must not be lost
+    if (m_havePending) {
+        Snapshot merged = snapshot;
+        if (!merged.haveSensors && m_pending.haveSensors) {
+            merged.haveSensors = true;
+            merged.haveTemps = m_pending.haveTemps;
+            merged.cpuTemp = m_pending.cpuTemp;
+            merged.gpuTemp = m_pending.gpuTemp;
+            merged.temps = m_pending.temps;
+        }
+        m_pending = merged;
+    } else {
+        m_pending = snapshot;
+    }
+    m_havePending = true;
+}
+
+void SystemSampler::publish()
+{
+    if (!m_havePending)
+        return;
+    m_havePending = false;
+    apply(m_pending);
 }
 
 void SystemSampler::setWatching(bool watching)
@@ -214,8 +350,6 @@ void SystemSampler::setWatching(bool watching)
 
 void SystemSampler::apply(const Snapshot &n)
 {
-    m_busy = false;
-
 #define SET(field, signal) \
     if (m_s.field != n.field) { m_s.field = n.field; emit signal(); }
     SET(cpu, cpuChanged)

@@ -44,6 +44,7 @@ class SamplerWorker : public QObject {
     Q_OBJECT
 public:
     explicit SamplerWorker(std::atomic<bool> *watching) : m_watching(watching) {}
+    ~SamplerWorker() override;
 
 public slots:
     void sample(bool sensorsToo);
@@ -52,12 +53,33 @@ signals:
     void done(const Snapshot &snapshot);
 
 private:
+    // One hwmon temperature input, found once. Only the CPU's and the GPU's are read at rest, through a file descriptor kept
+    // open (a read is then one pread); all of them while the dashboard shows the list.
+    struct Sensor {
+        QString input;
+        QString group;
+        QString name;
+        double crit = 0;
+        int cpuRank = 9;
+        bool gpu = false;     // counts towards the GPU's one figure
+        int fd = -1;
+    };
+
+    void discover();
+    bool readMilli(Sensor &sensor, double &celsius);
+    void readSensors(Snapshot &out, bool wantList);
+    void closeSensors();
+
     struct Prev {
         double idle = 0, total = 0;
     };
     QHash<QByteArray, Prev> m_prev;
     bool m_haveCores = false;
     std::atomic<bool> *m_watching;
+    QList<Sensor> m_sensors;
+    int m_cpuSensor = -1;
+    bool m_mapped = false;
+    bool m_listFresh = false;   // the topology was looked at for the dashboard's list
 };
 
 class SystemSampler : public QObject {
@@ -100,8 +122,14 @@ public:
     bool watching() const { return m_watching; }
     void setWatching(bool watching);
 
-    // One sample, on the clock's tick. The sensors are read every second one (and at once when the dashboard opens).
+    // One sample, on the clock's tick. The sensors are read every second one (and at once when the dashboard opens). The
+    // figures are taken in as soon as the sample is done.
     Q_INVOKABLE void tick();
+
+    // The same sample, but kept back: its figures change nothing until publish(). A shell that wants them to land in the same
+    // frame as something else (the clock's new second) takes the sample a moment earlier and publishes it at that moment.
+    Q_INVOKABLE void prepare();
+    Q_INVOKABLE void publish();
 
 signals:
     void cpuChanged();
@@ -122,6 +150,8 @@ signals:
     void sampled();
 
 private:
+    void request(bool hold);
+    void received(const Snapshot &snapshot);
     void apply(const Snapshot &snapshot);
 
     QThread m_thread;
@@ -132,6 +162,9 @@ private:
     std::atomic<bool> m_watchingFlag{false};
     bool m_watching = false;
     bool m_busy = false;
+    bool m_hold = false;          // the sample on its way is kept back until publish()
+    bool m_havePending = false;
+    Snapshot m_pending;
     bool m_sensorsDue = true;
     int m_count = 0;
 };
